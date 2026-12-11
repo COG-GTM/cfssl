@@ -13,6 +13,7 @@ import (
 	"net/http"
 
 	"github.com/cloudflare/cfssl/api"
+	"github.com/cloudflare/cfssl/auth"
 	"github.com/cloudflare/cfssl/bundler"
 	"github.com/cloudflare/cfssl/config"
 	"github.com/cloudflare/cfssl/csr"
@@ -229,9 +230,6 @@ type genSignRequest struct {
 func (cg *CertGeneratorHandler) Handle(w http.ResponseWriter, r *http.Request) error {
 	log.Info("request for CSR")
 
-	req := new(genSignRequest)
-	req.Request = csr.New()
-
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		log.Warningf("failed to read request body: %v", err)
@@ -239,10 +237,20 @@ func (cg *CertGeneratorHandler) Handle(w http.ResponseWriter, r *http.Request) e
 	}
 	r.Body.Close()
 
-	err = json.Unmarshal(body, req)
+	var aReq auth.AuthenticatedRequest
+	err = json.Unmarshal(body, &aReq)
 	if err != nil {
-		log.Warningf("failed to unmarshal request: %v", err)
+		log.Warningf("failed to unmarshal authenticated request: %v", err)
 		return errors.NewBadRequest(err)
+	}
+
+	req := new(genSignRequest)
+	req.Request = csr.New()
+
+	err = json.Unmarshal(aReq.Request, req)
+	if err != nil {
+		log.Warningf("failed to unmarshal request from authenticated request: %v", err)
+		return errors.NewBadRequestString("Unable to parse authenticated newcert request")
 	}
 
 	if req.Request == nil {
@@ -253,6 +261,22 @@ func (cg *CertGeneratorHandler) Handle(w http.ResponseWriter, r *http.Request) e
 	if req.Request.CA != nil {
 		log.Warningf("request received with CA section")
 		return errors.NewBadRequestString("ca section only permitted in initca")
+	}
+
+	profile, err := signer.Profile(cg.signer, req.Profile)
+	if err != nil {
+		return err
+	}
+
+	if profile.Provider == nil {
+		log.Error("profile has no authentication provider")
+		return errors.NewBadRequestString("no authentication provider")
+	}
+
+	if !profile.Provider.Verify(&aReq) &&
+		(profile.PrevProvider == nil || !profile.PrevProvider.Verify(&aReq)) {
+		log.Warning("received authenticated request with invalid token")
+		return errors.NewBadRequestString("invalid token")
 	}
 
 	csr, key, err := cg.generator.ProcessRequest(req.Request)
@@ -316,8 +340,11 @@ func (cg *CertGeneratorHandler) Handle(w http.ResponseWriter, r *http.Request) e
 	return api.SendResponse(w, result)
 }
 
-// CSRValidate does nothing and will never return an error. It exists because NewHandler
-// requires a Validator as a parameter.
+// CSRValidate rejects certificate requests that do not name a subject:
+// a request must carry a common name or at least one host.
 func CSRValidate(req *csr.CertificateRequest) error {
+	if req.CN == "" && len(req.Hosts) == 0 {
+		return errors.NewBadRequestString("request must specify a CN or at least one host")
+	}
 	return nil
 }
