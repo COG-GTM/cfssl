@@ -7,20 +7,25 @@ This endpoint requires authentication. Requests are wrapped in the
 same authenticated request format as endpoint_authsign.txt, and the
 selected signing profile must have an auth_key: requests for profiles
 without an authentication provider, and requests with an invalid
-token, are rejected. The profile's name_whitelist and CSR whitelist
-are applied to the generated certificate.
+token, are rejected. The issuing signer's name_whitelist and CSR
+whitelist are applied to the generated certificate; for a remote
+profile, that is the policy of the upstream CFSSL server.
+
+The endpoint is disabled unless at least one signing profile has an
+auth_key.
 
 Required parameters:
 
     * token: the authentication token, computed by the profile's
-    authentication provider over the encoded "request" value
+    authentication provider over the raw JSON bytes of the request
+    object (before base64 encoding)
     * request: an encoded JSON object with the following fields:
 
         * request (required): a json object specifying the certificate
         request, exactly the one which can be sent to
         /api/v1/cfssl/newkey to generate a certificate signing request
         (referring to endpoint_newkey for how to write such object);
-        it must specify a CN or at least one host
+        it must specify a non-blank CN or at least one non-blank host
         * label (optional): a string specifying which signer to be
         appointed to sign the CSR, useful when interacting with cfssl
         server that stands in front of a remote multi-root CA signer
@@ -52,7 +57,7 @@ Result:
 Example:
 
     $ REQ='{ "profile": "authed", "request": {"hosts":["www.example.com"], "names":[{"C":"US", "ST":"California", "L":"San Francisco", "O":"example.com"}], "CN": "www.example.com"} }'
-    $ TOKEN=$(printf '%s' "$REQ" | openssl dgst -sha256 -mac HMAC -macopt hexkey:${AUTH_KEY} -binary | base64)
+    $ TOKEN=$(printf '%s' "$REQ" | python3 -c 'import base64, hashlib, hmac, os, sys; print(base64.b64encode(hmac.new(bytes.fromhex(os.environ["AUTH_KEY"]), sys.stdin.buffer.read(), hashlib.sha256).digest()).decode())')
     $ curl -d "{ \"token\": \"$TOKEN\", \"request\": \"$(printf '%s' "$REQ" | base64 -w0)\" }" \
           ${CFSSL_HOST}/api/v1/cfssl/newcert  \
           | python -m json.tool
