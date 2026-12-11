@@ -3,21 +3,46 @@ THE CERTIFICATE GENERATING ENDPOINT
 Endpoint: /api/v1/cfssl/newcert
 Method:   POST
 
+This endpoint requires authentication. Requests are wrapped in the
+same authenticated request format as endpoint_authsign.txt, and the
+selected signing profile must have an auth_key: requests for profiles
+without an authentication provider, and requests with an invalid
+token, are rejected. The issuing signer's name_whitelist and CSR
+whitelist are applied to the generated certificate; for a remote
+profile, that is the policy of the upstream CFSSL server.
+
+The endpoint is disabled unless at least one signing profile has an
+auth_key. Adding an auth_key to a profile also makes /sign reject that
+profile (use /authsign instead), and if every profile has an auth_key,
+/sign is disabled.
+
 Required parameters:
 
-    * request: a json object specifying the certificate request,
-    exactly the one which can be sent to /api/v1/cfssl/newkey
-    to generate a certificate signing request
-    (referring to endpoint_newkey for how to write such object)
+    * token: the authentication token, computed by the profile's
+    authentication provider over the raw JSON bytes of the request
+    object (before base64 encoding)
+    * request: an encoded JSON object with the following fields:
+
+        * request (required): a json object specifying the certificate
+        request, exactly the one which can be sent to
+        /api/v1/cfssl/newkey to generate a certificate signing request
+        (referring to endpoint_newkey for how to write such object);
+        it must specify a non-blank CN or at least one non-blank host
+        * label (optional): a string specifying which signer to be
+        appointed to sign the CSR, useful when interacting with cfssl
+        server that stands in front of a remote multi-root CA signer
+        * profile (optional): a string specifying the signing profile
+        for the signer
+        * bundle (optional): a boolean specifying whether to include an
+        "optimal" certificate bundle along with the certificate
 
 Optional parameters:
 
-    * label: a string specifying which signer to be appointed to sign
-    the CSR, useful when interacting with cfssl server that stands
-    in front of a remote multi-root CA signer
-    * profile: a string specifying the signing profile for the signer
-    * bundle: a boolean specifying whether to include an "optimal"
-    certificate bundle along with the certificate
+    The following parameters might be used by the authenticator
+    as part of the authentication process.
+
+    * timestamp: a Unix timestamp
+    * remote_address: an address used in making the request.
 
 Result:
 
@@ -33,7 +58,10 @@ Result:
 
 Example:
 
-    $ curl -d '{ "request": {"hosts":["www.example.com"], "names":[{"C":"US", "ST":"California", "L":"San Francisco", "O":"example.com"}], "CN": "www.example.com"} }' \
+    $ export AUTH_KEY=<hex auth_key of the "authed" profile>
+    $ REQ='{ "profile": "authed", "request": {"hosts":["www.example.com"], "names":[{"C":"US", "ST":"California", "L":"San Francisco", "O":"example.com"}], "CN": "www.example.com"} }'
+    $ TOKEN=$(printf '%s' "$REQ" | python3 -c 'import base64, hashlib, hmac, os, sys; print(base64.b64encode(hmac.new(bytes.fromhex(os.environ["AUTH_KEY"]), sys.stdin.buffer.read(), hashlib.sha256).digest()).decode())')
+    $ curl -d "{ \"token\": \"$TOKEN\", \"request\": \"$(printf '%s' "$REQ" | base64 -w0)\" }" \
           ${CFSSL_HOST}/api/v1/cfssl/newcert  \
           | python -m json.tool
 

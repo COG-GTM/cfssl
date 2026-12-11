@@ -4,8 +4,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/cloudflare/cfssl/auth"
 	"github.com/cloudflare/cfssl/cli"
+	"github.com/cloudflare/cfssl/config"
+	"github.com/cloudflare/cfssl/signer/local"
 )
 
 func TestServe(t *testing.T) {
@@ -58,5 +62,40 @@ func TestServe(t *testing.T) {
 	var test = []string{"test"}
 	if err := serverMain(test, c); err == nil {
 		t.Fatalf("There should be an error for argument")
+	}
+}
+
+func TestNewCertRequiresAuthProfile(t *testing.T) {
+	provider, err := auth.New("0123456789ABCDEF0123456789ABCDEF", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { s = nil }()
+
+	for _, tc := range []struct {
+		provider auth.Provider
+		enabled  bool
+	}{
+		{nil, false},
+		{provider, true},
+	} {
+		policy := &config.Signing{
+			Profiles: map[string]*config.SigningProfile{
+				"authed": {
+					Usage:    []string{"server auth"},
+					Expiry:   time.Hour,
+					Provider: tc.provider,
+				},
+			},
+			Default: config.DefaultConfig(),
+		}
+		s, err = local.NewSignerFromFile("../../api/generator/testdata/ca.pem", "../../api/generator/testdata/ca_key.pem", policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = endpoints["newcert"]()
+		if enabled := err == nil; enabled != tc.enabled {
+			t.Fatalf("newcert enabled = %v with provider %v, want %v (err: %v)", enabled, tc.provider != nil, tc.enabled, err)
+		}
 	}
 }

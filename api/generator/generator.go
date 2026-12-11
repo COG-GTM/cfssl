@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/cloudflare/cfssl/api"
+	"github.com/cloudflare/cfssl/auth"
 	"github.com/cloudflare/cfssl/bundler"
 	"github.com/cloudflare/cfssl/config"
 	"github.com/cloudflare/cfssl/csr"
@@ -229,9 +231,6 @@ type genSignRequest struct {
 func (cg *CertGeneratorHandler) Handle(w http.ResponseWriter, r *http.Request) error {
 	log.Info("request for CSR")
 
-	req := new(genSignRequest)
-	req.Request = csr.New()
-
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		log.Warningf("failed to read request body: %v", err)
@@ -239,10 +238,20 @@ func (cg *CertGeneratorHandler) Handle(w http.ResponseWriter, r *http.Request) e
 	}
 	r.Body.Close()
 
-	err = json.Unmarshal(body, req)
+	var aReq auth.AuthenticatedRequest
+	err = json.Unmarshal(body, &aReq)
 	if err != nil {
-		log.Warningf("failed to unmarshal request: %v", err)
+		log.Warningf("failed to unmarshal authenticated request: %v", err)
 		return errors.NewBadRequest(err)
+	}
+
+	req := new(genSignRequest)
+	req.Request = csr.New()
+
+	err = json.Unmarshal(aReq.Request, req)
+	if err != nil {
+		log.Warningf("failed to unmarshal request from authenticated request: %v", err)
+		return errors.NewBadRequestString("Unable to parse authenticated newcert request")
 	}
 
 	if req.Request == nil {
@@ -253,6 +262,31 @@ func (cg *CertGeneratorHandler) Handle(w http.ResponseWriter, r *http.Request) e
 	if req.Request.CA != nil {
 		log.Warningf("request received with CA section")
 		return errors.NewBadRequestString("ca section only permitted in initca")
+	}
+
+	profile, err := signer.Profile(cg.signer, req.Profile)
+	if err != nil {
+		return err
+	}
+
+	if profile.Provider == nil {
+		log.Error("profile has no authentication provider")
+		return errors.NewBadRequestString("no authentication provider")
+	}
+
+	if !profile.Provider.Verify(&aReq) &&
+		(profile.PrevProvider == nil || !profile.PrevProvider.Verify(&aReq)) {
+		log.Warning("received authenticated request with invalid token")
+		return errors.NewBadRequestString("invalid token")
+	}
+
+	hasIdentity := strings.TrimSpace(req.Request.CN) != ""
+	for _, host := range req.Request.Hosts {
+		hasIdentity = hasIdentity || strings.TrimSpace(host) != ""
+	}
+	if !hasIdentity {
+		log.Warning("request received without a CN or host")
+		return errors.NewBadRequestString("request must specify a CN or at least one host")
 	}
 
 	csr, key, err := cg.generator.ProcessRequest(req.Request)
