@@ -145,8 +145,22 @@ func TestNewCertSignsAuthenticatedRequest(t *testing.T) {
 	}
 }
 
-func TestCSRValidateRejectsEmptyIdentity(t *testing.T) {
-	if err := CSRValidate(&csr.CertificateRequest{KeyRequest: csr.NewKeyRequest()}); err == nil {
-		t.Fatal("CSRValidate should reject a request with no CN and no hosts")
+func TestNewCertRejectsRequestWithoutIdentity(t *testing.T) {
+	ts, provider := newCertTestServer(t)
+
+	req, err := json.Marshal(map[string]interface{}{
+		"request": &csr.CertificateRequest{
+			CN:         "  ",
+			Hosts:      []string{"", " "},
+			KeyRequest: csr.NewKeyRequest(),
+		},
+		"profile": "authed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, out := postNewCert(t, ts.URL, authenticate(t, provider, req))
+	if status == http.StatusOK || out["success"] == true {
+		t.Fatalf("newcert request without a CN or host was signed: %v", out)
 	}
 }

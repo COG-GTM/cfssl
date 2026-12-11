@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/cloudflare/cfssl/api"
 	"github.com/cloudflare/cfssl/auth"
@@ -279,6 +280,15 @@ func (cg *CertGeneratorHandler) Handle(w http.ResponseWriter, r *http.Request) e
 		return errors.NewBadRequestString("invalid token")
 	}
 
+	hasIdentity := strings.TrimSpace(req.Request.CN) != ""
+	for _, host := range req.Request.Hosts {
+		hasIdentity = hasIdentity || strings.TrimSpace(host) != ""
+	}
+	if !hasIdentity {
+		log.Warning("request received without a CN or host")
+		return errors.NewBadRequestString("request must specify a CN or at least one host")
+	}
+
 	csr, key, err := cg.generator.ProcessRequest(req.Request)
 	if err != nil {
 		log.Warningf("failed to process CSR: %v", err)
@@ -340,11 +350,8 @@ func (cg *CertGeneratorHandler) Handle(w http.ResponseWriter, r *http.Request) e
 	return api.SendResponse(w, result)
 }
 
-// CSRValidate rejects certificate requests that do not name a subject:
-// a request must carry a common name or at least one host.
+// CSRValidate does nothing and will never return an error. It exists because NewHandler
+// requires a Validator as a parameter.
 func CSRValidate(req *csr.CertificateRequest) error {
-	if req.CN == "" && len(req.Hosts) == 0 {
-		return errors.NewBadRequestString("request must specify a CN or at least one host")
-	}
 	return nil
 }
