@@ -12,7 +12,9 @@ whitelist are applied to the generated certificate; for a remote
 profile, that is the policy of the upstream CFSSL server.
 
 The endpoint is disabled unless at least one signing profile has an
-auth_key.
+auth_key. Adding an auth_key to a profile also makes /sign reject that
+profile (use /authsign instead), and if every profile has an auth_key,
+/sign is disabled.
 
 Required parameters:
 
