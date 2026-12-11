@@ -58,6 +58,7 @@ Result:
 
 Example:
 
+    $ export AUTH_KEY=<hex auth_key of the "authed" profile>
     $ REQ='{ "profile": "authed", "request": {"hosts":["www.example.com"], "names":[{"C":"US", "ST":"California", "L":"San Francisco", "O":"example.com"}], "CN": "www.example.com"} }'
     $ TOKEN=$(printf '%s' "$REQ" | python3 -c 'import base64, hashlib, hmac, os, sys; print(base64.b64encode(hmac.new(bytes.fromhex(os.environ["AUTH_KEY"]), sys.stdin.buffer.read(), hashlib.sha256).digest()).decode())')
     $ curl -d "{ \"token\": \"$TOKEN\", \"request\": \"$(printf '%s' "$REQ" | base64 -w0)\" }" \
