@@ -180,6 +180,17 @@ var endpoints = map[string]func() (http.Handler, error){
 		if s == nil {
 			return nil, errBadSigner
 		}
+		policy := s.Policy()
+		if policy == nil || policy.Default == nil {
+			return nil, errors.New("newcert requires a signing policy")
+		}
+		haveAuth := policy.Default.Provider != nil
+		for _, profile := range policy.Profiles {
+			haveAuth = haveAuth || profile.Provider != nil
+		}
+		if !haveAuth {
+			return nil, errors.New("newcert requires a signing profile with an auth_key")
+		}
 		h := generator.NewCertGeneratorHandlerFromSigner(generator.CSRValidate, s)
 		if conf.CABundleFile != "" && conf.IntBundleFile != "" {
 			cg := h.(api.HTTPHandler).Handler.(*generator.CertGeneratorHandler)
