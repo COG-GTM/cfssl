@@ -3,9 +3,11 @@ package generator
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,7 +162,7 @@ func TestNewCertRejectsRequestWithoutIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, out := postNewCert(t, ts.URL, authenticate(t, provider, req))
-	if status == http.StatusOK || out["success"] == true {
-		t.Fatalf("newcert request without a CN or host was signed: %v", out)
+	if status != http.StatusBadRequest || !strings.Contains(fmt.Sprint(out["errors"]), "request must specify a CN or at least one host") {
+		t.Fatalf("newcert request without a CN or host was not rejected by the identity check: %d %v", status, out)
 	}
 }
